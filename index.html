@@ -1,0 +1,2358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pew Pew Cowboy</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            background: linear-gradient(to bottom, #87CEEB 0%, #FFE4B5 100%);
+            font-family: 'Courier New', monospace;
+        }
+        #gameCanvas {
+            border: 4px solid #8B4513;
+            background: #DEB887;
+            image-rendering: pixelated;
+            image-rendering: crisp-edges;
+        }
+        .info {
+            margin-top: 20px;
+            padding: 15px;
+            background: rgba(139, 69, 19, 0.8);
+            color: white;
+            border-radius: 8px;
+            text-align: center;
+        }
+        .controls {
+            margin-top: 10px;
+            font-size: 14px;
+        }
+        .lives {
+            font-size: 24px;
+            font-weight: bold;
+            margin: 10px 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            gap: 40px;
+        }
+        .winner {
+            font-size: 32px;
+            color: #FFD700;
+            animation: blink 0.5s infinite;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+        }
+        @keyframes blink {
+            0%, 50% { opacity: 1; }
+            51%, 100% { opacity: 0.5; }
+        }
+        .splash {
+            font-size: 18px;
+            color: #00BFFF;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="gameCanvas" width="800" height="400"></canvas>
+    <div class="info">
+        <div style="text-align: center; margin-bottom: 15px; padding: 10px; background: rgba(139, 69, 19, 0.8); border-radius: 8px;">
+            <div style="font-size: 28px; font-weight: bold; color: #FFD700; text-shadow: 2px 2px 4px rgba(0,0,0,0.5);">
+                <span style="color: #4169E1;"><span id="p1ScoreName">BLUE</span> <span id="p1Score">0</span></span>
+                <span style="margin: 0 20px; color: #fff;">-</span>
+                <span style="color: #DC143C;"><span id="p2ScoreName">RED</span> <span id="p2Score">0</span></span>
+            </div>
+            <div style="font-size: 16px; color: #FFD700; margin-top: 8px; font-weight: bold;">First to 10 Wins!</div>
+        </div>
+        <div class="lives">
+            <div style="text-align: center;">
+                <div style="margin-bottom: 5px;"><span id="p1NameDisplay" style="font-weight: bold; font-size: 18px;">Blue</span></div>
+                <div style="width: 200px; height: 24px; background: #333; border: 2px solid #fff; border-radius: 4px; position: relative;">
+                    <div id="p1Health" style="width: 100%; height: 100%; background: linear-gradient(to right, #00ff00, #7fff00); border-radius: 2px; transition: width 0.3s;"></div>
+                    <div style="position: absolute; top: 0; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center; color: #fff; font-weight: bold; text-shadow: 1px 1px 2px #000;">
+                        <span id="p1HealthText">100</span>
+                    </div>
+                </div>
+            </div>
+            <div style="text-align: center;">
+                <div style="margin-bottom: 5px;"><span id="p2NameDisplay" style="font-weight: bold; font-size: 18px;">Red</span></div>
+                <div style="width: 200px; height: 24px; background: #333; border: 2px solid #fff; border-radius: 4px; position: relative;">
+                    <div id="p2Health" style="width: 100%; height: 100%; background: linear-gradient(to right, #00ff00, #7fff00); border-radius: 2px; transition: width 0.3s;"></div>
+                    <div style="position: absolute; top: 0; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center; color: #fff; font-weight: bold; text-shadow: 1px 1px 2px #000;">
+                        <span id="p2HealthText">100</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div id="message" class="splash">SHOOTOUT! First to 0 health loses!</div>
+        <div class="controls">
+            <strong>Blue:</strong> WASD + SPACE (shoot) + X (molotov) or Controller 1 (A/B) |
+            <strong>Red:</strong> Arrows + ENTER (shoot) + M (molotov) or Controller 2 (A/B)
+            <br><small>Xbox: D-pad/Stick = move, A = shoot, B = molotov, START = restart</small>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // Game state
+        let gameState = 'menu'; // 'menu', 'nameEntry', 'playing'
+        let paused = false;
+        let pauseSelection = 0; // 0 = Resume, 1 = Quit to Menu
+        let gameOver = false;
+        let roundOver = false;
+        let gameWinner = null;
+        let countdownActive = true;
+        let countdownValue = 3;
+        let countdownTimer = 0;
+        const keys = {};
+
+        // Player names
+        let player1Name = 'Blue';
+        let player2Name = 'Red';
+        let editingPlayer = 1;
+        let nameInput = '';
+
+        // Score tracking
+        let player1Score = 0;
+        let player2Score = 0;
+        const scoreToWin = 10;
+
+        // Cover objects
+        let coverObjects = [];
+
+        // Cacti positions (randomized each round)
+        let cactiPositions = [];
+
+        // Gamepad state
+        let gamepads = {};
+        let lastButtonState = {
+            0: { a: false, b: false, start: false },  // Player 1 A, B, and START buttons
+            1: { a: false, b: false, start: false }   // Player 2 A, B, and START buttons
+        };
+
+        // Players
+        const player1 = {
+            x: 100,
+            y: 300,
+            width: 40,
+            height: 48,
+            color: '#4169E1',
+            health: 100,
+            maxHealth: 100,
+            facingRight: true,
+            speed: 3,
+            hitFlicker: 0,
+            hasMolotov: false
+        };
+
+        const player2 = {
+            x: 650,
+            y: 300,
+            width: 40,
+            height: 48,
+            color: '#DC143C',
+            health: 100,
+            maxHealth: 100,
+            facingRight: false,
+            speed: 3,
+            hitFlicker: 0,
+            hasMolotov: false
+        };
+
+        // Bullets and molotovs
+        const bullets = [];
+        const molotovs = [];
+        const hitEffects = [];
+
+        // Molotov pickups (one for each side)
+        let molotovPickups = [];
+        let molotovSpawnTimer = 0;
+
+        // Tumbleweeds
+        let tumbleweeds = [];
+        let tumbleweedSpawnTimer = 0;
+
+        // TNT boxes (self-destructing)
+        let tntBoxes = [];
+        let tntSpawnTimer = 0;
+
+        // Health hearts
+        let hearts = [];
+        let heartSpawnTimer = 0;
+
+        // Audio context for sound effects
+        const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+
+        function playShootSound() {
+            const now = audioContext.currentTime;
+
+            // Create white noise for gunshot effect
+            const bufferSize = audioContext.sampleRate * 0.1;
+            const buffer = audioContext.createBuffer(1, bufferSize, audioContext.sampleRate);
+            const data = buffer.getChannelData(0);
+            for (let i = 0; i < bufferSize; i++) {
+                data[i] = Math.random() * 2 - 1;
+            }
+
+            const noise = audioContext.createBufferSource();
+            noise.buffer = buffer;
+
+            // Band-pass filter for gunshot character
+            const filter = audioContext.createBiquadFilter();
+            filter.type = 'bandpass';
+            filter.frequency.setValueAtTime(800, now);
+            filter.Q.setValueAtTime(1, now);
+
+            const gainNode = audioContext.createGain();
+
+            // Sharp attack, quick decay (classic gunshot envelope)
+            gainNode.gain.setValueAtTime(0.5, now);
+            gainNode.gain.exponentialRampToValueAtTime(0.01, now + 0.1);
+
+            noise.connect(filter);
+            filter.connect(gainNode);
+            gainNode.connect(audioContext.destination);
+
+            noise.start(now);
+            noise.stop(now + 0.1);
+
+            // Add a low boom for impact
+            const boom = audioContext.createOscillator();
+            const boomGain = audioContext.createGain();
+            boom.type = 'sine';
+            boom.frequency.setValueAtTime(120, now);
+            boom.frequency.exponentialRampToValueAtTime(40, now + 0.05);
+            boomGain.gain.setValueAtTime(0.3, now);
+            boomGain.gain.exponentialRampToValueAtTime(0.01, now + 0.05);
+
+            boom.connect(boomGain);
+            boomGain.connect(audioContext.destination);
+            boom.start(now);
+            boom.stop(now + 0.05);
+        }
+
+        function playHitSound() {
+            const oscillator = audioContext.createOscillator();
+            const gainNode = audioContext.createGain();
+
+            oscillator.connect(gainNode);
+            gainNode.connect(audioContext.destination);
+
+            oscillator.type = 'sine';
+            oscillator.frequency.setValueAtTime(300, audioContext.currentTime);
+            oscillator.frequency.exponentialRampToValueAtTime(50, audioContext.currentTime + 0.2);
+
+            gainNode.gain.setValueAtTime(0.4, audioContext.currentTime);
+            gainNode.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + 0.2);
+
+            oscillator.start(audioContext.currentTime);
+            oscillator.stop(audioContext.currentTime + 0.2);
+        }
+
+        function playExplosionSound() {
+            const now = audioContext.currentTime;
+
+            // Low boom (bass)
+            const boom = audioContext.createOscillator();
+            const boomGain = audioContext.createGain();
+            boom.type = 'sine';
+            boom.frequency.setValueAtTime(100, now);
+            boom.frequency.exponentialRampToValueAtTime(40, now + 0.3);
+            boomGain.gain.setValueAtTime(0.6, now);
+            boomGain.gain.exponentialRampToValueAtTime(0.01, now + 0.3);
+            boom.connect(boomGain);
+            boomGain.connect(audioContext.destination);
+            boom.start(now);
+            boom.stop(now + 0.3);
+
+            // Mid-range crack
+            const crack = audioContext.createOscillator();
+            const crackGain = audioContext.createGain();
+            crack.type = 'square';
+            crack.frequency.setValueAtTime(200, now);
+            crack.frequency.exponentialRampToValueAtTime(60, now + 0.15);
+            crackGain.gain.setValueAtTime(0.3, now);
+            crackGain.gain.exponentialRampToValueAtTime(0.01, now + 0.15);
+            crack.connect(crackGain);
+            crackGain.connect(audioContext.destination);
+            crack.start(now);
+            crack.stop(now + 0.15);
+
+            // White noise burst for explosion texture
+            const bufferSize = audioContext.sampleRate * 0.3;
+            const buffer = audioContext.createBuffer(1, bufferSize, audioContext.sampleRate);
+            const data = buffer.getChannelData(0);
+            for (let i = 0; i < bufferSize; i++) {
+                data[i] = Math.random() * 2 - 1;
+            }
+            const noise = audioContext.createBufferSource();
+            const noiseGain = audioContext.createGain();
+            const noiseFilter = audioContext.createBiquadFilter();
+            noiseFilter.type = 'lowpass';
+            noiseFilter.frequency.setValueAtTime(800, now);
+            noiseFilter.frequency.exponentialRampToValueAtTime(100, now + 0.3);
+            noise.buffer = buffer;
+            noiseGain.gain.setValueAtTime(0.25, now);
+            noiseGain.gain.exponentialRampToValueAtTime(0.01, now + 0.3);
+            noise.connect(noiseFilter);
+            noiseFilter.connect(noiseGain);
+            noiseGain.connect(audioContext.destination);
+            noise.start(now);
+        }
+
+        function playTumbleweedSound() {
+            const now = audioContext.currentTime;
+
+            // Create a "kshh" whoosh/rustle sound using filtered white noise
+            const bufferSize = audioContext.sampleRate * 0.25;
+            const buffer = audioContext.createBuffer(1, bufferSize, audioContext.sampleRate);
+            const data = buffer.getChannelData(0);
+
+            // Generate white noise with amplitude envelope
+            for (let i = 0; i < bufferSize; i++) {
+                const progress = i / bufferSize;
+                // Quick attack, longer decay
+                const envelope = progress < 0.1 ? progress / 0.1 : 1 - ((progress - 0.1) / 0.9);
+                data[i] = (Math.random() * 2 - 1) * envelope;
+            }
+
+            const noise = audioContext.createBufferSource();
+            const noiseGain = audioContext.createGain();
+            const noiseFilter = audioContext.createBiquadFilter();
+
+            // High-pass filter for "airy" quality
+            noiseFilter.type = 'highpass';
+            noiseFilter.frequency.setValueAtTime(2000, now);
+            noiseFilter.Q.setValueAtTime(0.5, now);
+
+            noise.buffer = buffer;
+            noiseGain.gain.setValueAtTime(0.2, now);
+            noiseGain.gain.exponentialRampToValueAtTime(0.01, now + 0.25);
+
+            noise.connect(noiseFilter);
+            noiseFilter.connect(noiseGain);
+            noiseGain.connect(audioContext.destination);
+            noise.start(now);
+        }
+
+        function playVictorySound() {
+            const now = audioContext.currentTime;
+
+            // Classic Mario-style victory jingle melody
+            // Notes: G4, C5, E5, G5, C6, E6, G6
+            const melody = [
+                { freq: 392, time: 0.0, duration: 0.1 },    // G4
+                { freq: 523, time: 0.1, duration: 0.1 },    // C5
+                { freq: 659, time: 0.2, duration: 0.1 },    // E5
+                { freq: 784, time: 0.3, duration: 0.15 },   // G5
+                { freq: 1047, time: 0.45, duration: 0.15 }, // C6
+                { freq: 1319, time: 0.6, duration: 0.15 },  // E6
+                { freq: 1568, time: 0.75, duration: 0.3 }   // G6 (held longer)
+            ];
+
+            melody.forEach(note => {
+                const osc = audioContext.createOscillator();
+                const gain = audioContext.createGain();
+
+                osc.type = 'square'; // Classic 8-bit sound
+                osc.frequency.setValueAtTime(note.freq, now + note.time);
+
+                // Envelope for each note
+                gain.gain.setValueAtTime(0, now + note.time);
+                gain.gain.linearRampToValueAtTime(0.3, now + note.time + 0.01);
+                gain.gain.linearRampToValueAtTime(0.2, now + note.time + note.duration * 0.7);
+                gain.gain.linearRampToValueAtTime(0, now + note.time + note.duration);
+
+                osc.connect(gain);
+                gain.connect(audioContext.destination);
+
+                osc.start(now + note.time);
+                osc.stop(now + note.time + note.duration);
+            });
+        }
+
+        function playHeartSound() {
+            const now = audioContext.currentTime;
+
+            // Simple healing sound: ascending notes (C5, E5, G5)
+            const melody = [
+                { freq: 523, time: 0.0, duration: 0.12 },   // C5
+                { freq: 659, time: 0.08, duration: 0.15 },  // E5
+                { freq: 784, time: 0.16, duration: 0.25 }   // G5 (held)
+            ];
+
+            melody.forEach(note => {
+                const osc = audioContext.createOscillator();
+                const gain = audioContext.createGain();
+
+                osc.type = 'sine'; // Softer, more pleasant sound
+                osc.frequency.setValueAtTime(note.freq, now + note.time);
+
+                // Smooth envelope
+                gain.gain.setValueAtTime(0, now + note.time);
+                gain.gain.linearRampToValueAtTime(0.2, now + note.time + 0.01);
+                gain.gain.linearRampToValueAtTime(0.15, now + note.time + note.duration * 0.7);
+                gain.gain.linearRampToValueAtTime(0, now + note.time + note.duration);
+
+                osc.connect(gain);
+                gain.connect(audioContext.destination);
+
+                osc.start(now + note.time);
+                osc.stop(now + note.time + note.duration);
+            });
+        }
+
+        function playCountdownBeep() {
+            const osc = audioContext.createOscillator();
+            const gain = audioContext.createGain();
+            osc.type = 'square';
+            osc.frequency.setValueAtTime(800, audioContext.currentTime);
+            gain.gain.setValueAtTime(0.2, audioContext.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + 0.1);
+            osc.connect(gain);
+            gain.connect(audioContext.destination);
+            osc.start(audioContext.currentTime);
+            osc.stop(audioContext.currentTime + 0.1);
+        }
+
+        function playGoSound() {
+            const osc = audioContext.createOscillator();
+            const gain = audioContext.createGain();
+            osc.type = 'square';
+            osc.frequency.setValueAtTime(1200, audioContext.currentTime);
+            gain.gain.setValueAtTime(0.3, audioContext.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + 0.2);
+            osc.connect(gain);
+            gain.connect(audioContext.destination);
+            osc.start(audioContext.currentTime);
+            osc.stop(audioContext.currentTime + 0.2);
+        }
+
+        // Keyboard handling
+        window.addEventListener('keydown', (e) => {
+            // Menu handling
+            if (gameState === 'menu') {
+                if (e.key === 'Enter' || e.code === 'Space') {
+                    e.preventDefault();
+                    gameState = 'nameEntry';
+                    editingPlayer = 1;
+                    nameInput = '';
+                }
+                return;
+            }
+
+            // Name entry handling
+            if (gameState === 'nameEntry') {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    if (nameInput.trim().length > 0) {
+                        if (editingPlayer === 1) {
+                            player1Name = nameInput.trim();
+                            editingPlayer = 2;
+                            nameInput = '';
+                        } else {
+                            player2Name = nameInput.trim();
+                            gameState = 'playing';
+                            startNewRound();
+                        }
+                    }
+                } else if (e.key === 'Backspace') {
+                    nameInput = nameInput.slice(0, -1);
+                } else if (e.key.length === 1 && nameInput.length < 12) {
+                    nameInput += e.key;
+                }
+                return;
+            }
+
+            // Playing state
+            keys[e.key.toLowerCase()] = true;
+
+            // Pause menu toggle with Escape
+            if (e.key === 'Escape' && !gameOver && !roundOver) {
+                e.preventDefault();
+                paused = !paused;
+                pauseSelection = 0;
+                return;
+            }
+
+            // Pause menu navigation
+            if (paused) {
+                if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W' || e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
+                    e.preventDefault();
+                    pauseSelection = 0;
+                } else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S' || e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
+                    e.preventDefault();
+                    pauseSelection = 1;
+                } else if (e.key === 'Enter' || e.code === 'Space') {
+                    e.preventDefault();
+                    if (pauseSelection === 0) {
+                        // Resume
+                        paused = false;
+                    } else {
+                        // Quit to menu
+                        paused = false;
+                        gameState = 'menu';
+                        gameOver = false;
+                        roundOver = false;
+                    }
+                }
+                return;
+            }
+
+            // Restart game with R key
+            if (e.key.toLowerCase() === 'r' && gameOver) {
+                restartGame();
+                return;
+            }
+
+            // Player 1 shoot
+            if (e.code === 'Space' && !gameOver && !roundOver && !countdownActive) {
+                e.preventDefault();
+                shootBullet(player1);
+            }
+
+            // Player 1 molotov
+            if (e.key.toLowerCase() === 'x' && !gameOver && !roundOver && !countdownActive) {
+                throwMolotov(player1);
+            }
+
+            // Player 2 shoot
+            if (e.code === 'Enter' && !gameOver && !roundOver && !countdownActive) {
+                e.preventDefault();
+                shootBullet(player2);
+            }
+
+            // Player 2 molotov
+            if (e.key.toLowerCase() === 'm' && !gameOver && !roundOver && !countdownActive) {
+                throwMolotov(player2);
+            }
+        });
+
+        window.addEventListener('keyup', (e) => {
+            keys[e.key.toLowerCase()] = false;
+        });
+
+        // Gamepad handling
+        window.addEventListener('gamepadconnected', (e) => {
+            console.log('Gamepad connected:', e.gamepad.index, e.gamepad.id);
+            gamepads[e.gamepad.index] = e.gamepad;
+        });
+
+        window.addEventListener('gamepaddisconnected', (e) => {
+            console.log('Gamepad disconnected:', e.gamepad.index);
+            delete gamepads[e.gamepad.index];
+        });
+
+        function pollGamepads() {
+            const gp = navigator.getGamepads();
+            for (let i = 0; i < gp.length; i++) {
+                if (gp[i]) {
+                    gamepads[i] = gp[i];
+                }
+            }
+        }
+
+        function getGamepadInput(gamepadIndex) {
+            const gamepad = gamepads[gamepadIndex];
+            if (!gamepad) return null;
+
+            // Xbox controller mapping
+            // Axes: 0 = left stick X, 1 = left stick Y
+            // Buttons: 0 = A button, 12 = D-pad Up, 13 = D-pad Down, 14 = D-pad Left, 15 = D-pad Right
+            const deadzone = 0.2;
+
+            // Check both stick and D-pad
+            let leftX = Math.abs(gamepad.axes[0]) > deadzone ? gamepad.axes[0] : 0;
+            let leftY = Math.abs(gamepad.axes[1]) > deadzone ? gamepad.axes[1] : 0;
+
+            // D-pad overrides stick (or use if stick not moved)
+            if (gamepad.buttons[14] && gamepad.buttons[14].pressed) leftX = -1;  // D-pad Left
+            if (gamepad.buttons[15] && gamepad.buttons[15].pressed) leftX = 1;   // D-pad Right
+            if (gamepad.buttons[12] && gamepad.buttons[12].pressed) leftY = -1;  // D-pad Up
+            if (gamepad.buttons[13] && gamepad.buttons[13].pressed) leftY = 1;   // D-pad Down
+
+            const aButton = gamepad.buttons[0].pressed;
+
+            return {
+                x: leftX,
+                y: leftY,
+                shoot: aButton
+            };
+        }
+
+        function shootBullet(player) {
+            // Player 1 always shoots right, Player 2 always shoots left
+            const direction = player === player1 ? 1 : -1;
+            const bullet = {
+                x: direction === 1 ? player.x + player.width : player.x,
+                y: player.y + player.height / 2,
+                size: 8,
+                speed: 10,
+                direction: direction,
+                owner: player
+            };
+            bullets.push(bullet);
+            playShootSound();
+        }
+
+        function throwMolotov(player) {
+            if (!player.hasMolotov) return;
+
+            const direction = player === player1 ? 1 : -1;
+            const molotov = {
+                x: player.x + player.width / 2,
+                y: player.y + player.height / 2,
+                vx: direction * 8,
+                vy: -5,
+                owner: player,
+                rotation: 0,
+                distanceTraveled: 0 // Track distance to avoid immediate owner collision
+            };
+            molotovs.push(molotov);
+            player.hasMolotov = false;
+            playShootSound();
+        }
+
+        function spawnMolotovPickups() {
+            if (molotovPickups.length > 0) return;
+
+            // Helper to check if position overlaps with cover
+            function isOverCover(x, y, width, height) {
+                for (let cover of coverObjects) {
+                    if (cover.health > 0 &&
+                        x < cover.x + cover.width &&
+                        x + width > cover.x &&
+                        y < cover.y + cover.height &&
+                        y + height > cover.y) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            // Spawn one on left side (avoid cover)
+            let leftX, leftY;
+            let attempts = 0;
+            do {
+                leftX = 80 + Math.random() * 250;
+                leftY = 80 + Math.random() * 200;
+                attempts++;
+            } while (isOverCover(leftX, leftY, 20, 30) && attempts < 30);
+
+            const leftPickup = {
+                x: leftX,
+                y: leftY,
+                width: 20,
+                height: 30,
+                bounce: 0,
+                side: 'left'
+            };
+
+            // Spawn one on right side (avoid cover)
+            let rightX, rightY;
+            attempts = 0;
+            do {
+                rightX = 470 + Math.random() * 250;
+                rightY = 80 + Math.random() * 200;
+                attempts++;
+            } while (isOverCover(rightX, rightY, 20, 30) && attempts < 30);
+
+            const rightPickup = {
+                x: rightX,
+                y: rightY,
+                width: 20,
+                height: 30,
+                bounce: 0,
+                side: 'right'
+            };
+
+            molotovPickups.push(leftPickup, rightPickup);
+        }
+
+        function initializeCacti() {
+            cactiPositions = [];
+
+            // Left side: 3 cacti evenly spaced
+            const leftSideWidth = canvas.width / 2 - 100; // Avoid center
+            const leftSpacing = leftSideWidth / 4;
+            for (let i = 0; i < 3; i++) {
+                const x = 40 + leftSpacing * (i + 0.5) + (Math.random() * 30 - 15);
+                const y = 240 + Math.random() * 100;
+                cactiPositions.push({ x, y });
+            }
+
+            // Right side: 3 cacti evenly spaced
+            const rightSideStart = canvas.width / 2 + 100;
+            const rightSideWidth = canvas.width - rightSideStart - 40;
+            const rightSpacing = rightSideWidth / 4;
+            for (let i = 0; i < 3; i++) {
+                const x = rightSideStart + rightSpacing * (i + 0.5) + (Math.random() * 30 - 15);
+                const y = 240 + Math.random() * 100;
+                cactiPositions.push({ x, y });
+            }
+        }
+
+        function initializeCover() {
+            coverObjects = [];
+
+            // Helper function to check if position overlaps with existing cover
+            function overlapsWithExisting(x, y, width, height) {
+                // Minimum 60px spacing between cover objects for player movement
+                const minSpacing = 60;
+                for (let cover of coverObjects) {
+                    if (x < cover.x + cover.width + minSpacing &&
+                        x + width + minSpacing > cover.x &&
+                        y < cover.y + cover.height + minSpacing &&
+                        y + height + minSpacing > cover.y) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            // Generate cover for left side (player 1)
+            const coverTypes = [
+                { type: 'hay', width: 50, height: 40, health: 50 },
+                { type: 'rock', width: 40, height: 50, health: 80 },
+                { type: 'crate', width: 45, height: 45, health: 60 }
+            ];
+
+            // Left side cover (with better spacing from edges)
+            for (let i = 0; i < 3; i++) {
+                let placed = false;
+                let attempts = 0;
+                while (!placed && attempts < 50) {
+                    const coverType = coverTypes[i];
+                    // More space from edges: 60px minimum from all sides
+                    const x = 60 + Math.random() * (340 - coverType.width - 60);
+                    const y = 60 + Math.random() * (340 - coverType.height - 60);
+
+                    // Avoid spawn point area - larger clearance
+                    if (Math.abs(x - 100) > 80 || Math.abs(y - 300) > 80) {
+                        if (!overlapsWithExisting(x, y, coverType.width, coverType.height)) {
+                            coverObjects.push({
+                                x: x,
+                                y: y,
+                                width: coverType.width,
+                                height: coverType.height,
+                                health: coverType.health,
+                                maxHealth: coverType.health,
+                                type: coverType.type,
+                                side: 'left'
+                            });
+                            placed = true;
+                        }
+                    }
+                    attempts++;
+                }
+            }
+
+            // Right side cover (with better spacing from edges)
+            for (let i = 0; i < 3; i++) {
+                let placed = false;
+                let attempts = 0;
+                while (!placed && attempts < 50) {
+                    const coverType = coverTypes[i];
+                    // More space from edges: 60px minimum from all sides
+                    const x = 460 + Math.random() * (280 - coverType.width);
+                    const y = 60 + Math.random() * (340 - coverType.height - 60);
+
+                    // Avoid spawn point area - larger clearance
+                    if (Math.abs(x - 650) > 80 || Math.abs(y - 300) > 80) {
+                        if (!overlapsWithExisting(x, y, coverType.width, coverType.height)) {
+                            coverObjects.push({
+                                x: x,
+                                y: y,
+                                width: coverType.width,
+                                height: coverType.height,
+                                health: coverType.health,
+                                maxHealth: coverType.health,
+                                type: coverType.type,
+                                side: 'right'
+                            });
+                            placed = true;
+                        }
+                    }
+                    attempts++;
+                }
+            }
+        }
+
+        function startNewRound() {
+            // Reset cover and cacti first
+            initializeCover();
+            initializeCacti();
+
+            // Reset players with random positions (avoiding cover)
+            // Player 1: left side (x: 50-300, y: 50-330)
+            let validP1Spawn = false;
+            let attempts = 0;
+            while (!validP1Spawn && attempts < 50) {
+                player1.x = 50 + Math.random() * 250;
+                player1.y = 50 + Math.random() * 280;
+                if (!checkCoverCollision(player1.x, player1.y, player1.width, player1.height)) {
+                    validP1Spawn = true;
+                }
+                attempts++;
+            }
+            // Fallback to safe position
+            if (!validP1Spawn) {
+                player1.x = 100;
+                player1.y = 300;
+            }
+            player1.health = 100;
+            player1.facingRight = true;
+            player1.hitFlicker = 0;
+            player1.hasMolotov = false;
+
+            // Player 2: right side (x: 500-700, y: 50-330)
+            let validP2Spawn = false;
+            attempts = 0;
+            while (!validP2Spawn && attempts < 50) {
+                player2.x = 500 + Math.random() * 200;
+                player2.y = 50 + Math.random() * 280;
+                if (!checkCoverCollision(player2.x, player2.y, player2.width, player2.height)) {
+                    validP2Spawn = true;
+                }
+                attempts++;
+            }
+            // Fallback to safe position
+            if (!validP2Spawn) {
+                player2.x = 650;
+                player2.y = 300;
+            }
+            player2.health = 100;
+            player2.facingRight = false;
+            player2.hitFlicker = 0;
+            player2.hasMolotov = false;
+
+            // Clear bullets, molotovs, tumbleweeds, TNT, hearts and effects
+            bullets.length = 0;
+            molotovs.length = 0;
+            hitEffects.length = 0;
+            molotovPickups.length = 0;
+            molotovSpawnTimer = 0;
+            tumbleweeds.length = 0;
+            tumbleweedSpawnTimer = 0;
+            tntBoxes.length = 0;
+            tntSpawnTimer = 0;
+            hearts.length = 0;
+            heartSpawnTimer = 0;
+
+            // Reset round state
+            roundOver = false;
+            countdownActive = true;
+            countdownValue = 3;
+            countdownTimer = 0;
+
+            // Update UI
+            updateHealthBar(player1, 'p1');
+            updateHealthBar(player2, 'p2');
+            document.getElementById('p1NameDisplay').textContent = player1Name;
+            document.getElementById('p2NameDisplay').textContent = player2Name;
+            document.getElementById('p1ScoreName').textContent = player1Name.toUpperCase();
+            document.getElementById('p2ScoreName').textContent = player2Name.toUpperCase();
+            document.getElementById('message').innerHTML = '<div class="splash">Get Ready!</div>';
+        }
+
+        function restartGame() {
+            // Reset scores
+            player1Score = 0;
+            player2Score = 0;
+            document.getElementById('p1Score').textContent = '0';
+            document.getElementById('p2Score').textContent = '0';
+
+            gameOver = false;
+            gameWinner = null;
+            gameState = 'menu';
+            player1Name = 'Blue';
+            player2Name = 'Red';
+        }
+
+        function updateHealthBar(player, playerPrefix) {
+            const percentage = (player.health / player.maxHealth) * 100;
+            const healthBar = document.getElementById(playerPrefix + 'Health');
+            const healthText = document.getElementById(playerPrefix + 'HealthText');
+
+            healthBar.style.width = percentage + '%';
+            healthText.textContent = Math.max(0, Math.round(player.health));
+
+            // Change color based on health
+            if (percentage > 60) {
+                healthBar.style.background = 'linear-gradient(to right, #00ff00, #7fff00)';
+            } else if (percentage > 30) {
+                healthBar.style.background = 'linear-gradient(to right, #ffff00, #ffa500)';
+            } else {
+                healthBar.style.background = 'linear-gradient(to right, #ff4500, #ff0000)';
+            }
+        }
+
+        function createHitEffect(x, y) {
+            hitEffects.push({
+                x: x,
+                y: y,
+                size: 5,
+                maxSize: 30,
+                alpha: 1
+            });
+        }
+
+        function checkCoverCollision(x, y, width, height) {
+            for (let cover of coverObjects) {
+                if (cover.health > 0) {
+                    if (x < cover.x + cover.width &&
+                        x + width > cover.x &&
+                        y < cover.y + cover.height &&
+                        y + height > cover.y) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        function drawCowboy(x, y, color, facingRight, hitFlicker, hasMolotov) {
+            // Skip drawing if flickering (every other frame)
+            if (hitFlicker > 0 && Math.floor(hitFlicker / 3) % 2 === 0) {
+                return;
+            }
+
+            ctx.save();
+            ctx.translate(x + 20, y + 24);
+            if (!facingRight) ctx.scale(-1, 1);
+            ctx.translate(-20, -24);
+
+            // Cowboy Hat (proper shape)
+            ctx.fillStyle = '#8B4513';
+            // Wide brim
+            ctx.fillRect(2, 8, 36, 4);
+            // Crown (top part)
+            ctx.fillRect(10, 0, 20, 8);
+            // Crown dome
+            ctx.beginPath();
+            ctx.ellipse(20, 3, 10, 4, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Head
+            ctx.fillStyle = '#FFD7B5';
+            ctx.fillRect(12, 12, 16, 12);
+
+            // Eyes
+            ctx.fillStyle = '#000';
+            ctx.fillRect(15, 16, 2, 2);
+            ctx.fillRect(23, 16, 2, 2);
+
+            // Mustache
+            ctx.fillStyle = '#654321';
+            ctx.fillRect(14, 20, 6, 2);
+            ctx.fillRect(20, 20, 6, 2);
+
+            // Body
+            ctx.fillStyle = color;
+            ctx.fillRect(10, 24, 20, 16);
+
+            // Arms
+            ctx.fillRect(6, 26, 4, 12);
+            ctx.fillRect(30, 26, 4, 12);
+
+            // Gun in hand
+            ctx.fillStyle = '#2F4F4F';
+            ctx.fillRect(30, 30, 8, 3);
+            ctx.fillRect(34, 28, 3, 7);
+
+            // Legs
+            ctx.fillStyle = '#654321';
+            ctx.fillRect(14, 40, 6, 8);
+            ctx.fillRect(20, 40, 6, 8);
+
+            ctx.restore();
+
+            // Show molotov indicator if player has one
+            if (hasMolotov) {
+                drawMolotovIndicator(x + 20, y - 15);
+            }
+        }
+
+        function drawMolotovIndicator(x, y) {
+            // Small molotov icon above player
+            drawMolotovPixelArt(x - 6, y, 0.5);
+        }
+
+        function drawMolotovPixelArt(x, y, scale = 1) {
+            ctx.save();
+            ctx.translate(x, y);
+            if (scale !== 1) ctx.scale(scale, scale);
+
+            // Bottle body (green glass)
+            ctx.fillStyle = '#2E8B57';
+            ctx.fillRect(4, 8, 16, 20);
+
+            // Bottle neck
+            ctx.fillStyle = '#3CB371';
+            ctx.fillRect(8, 2, 8, 6);
+
+            // Bottle shine
+            ctx.fillStyle = '#90EE90';
+            ctx.fillRect(6, 10, 4, 8);
+
+            // Cork/rag
+            ctx.fillStyle = '#8B4513';
+            ctx.fillRect(8, 0, 8, 3);
+
+            // Rag/fuse sticking out
+            ctx.fillStyle = '#D2691E';
+            ctx.fillRect(12, -4, 4, 5);
+            ctx.fillRect(14, -6, 2, 3);
+
+            // Fire on fuse
+            ctx.fillStyle = '#FF4500';
+            ctx.fillRect(14, -8, 2, 2);
+            ctx.fillStyle = '#FFD700';
+            ctx.fillRect(15, -9, 1, 1);
+
+            ctx.restore();
+        }
+
+        function drawMolotovPickup(x, y, bounce) {
+            drawMolotovPixelArt(x, y + bounce, 1.2);
+        }
+
+        function drawBullet(bullet) {
+            // Draw bullet as a small yellow projectile
+            ctx.fillStyle = '#FFD700';
+            ctx.beginPath();
+            ctx.arc(bullet.x, bullet.y, bullet.size / 2, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Add motion trail
+            ctx.fillStyle = 'rgba(255, 215, 0, 0.5)';
+            ctx.beginPath();
+            ctx.arc(bullet.x - bullet.direction * 5, bullet.y, bullet.size / 3, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        function drawHitEffect(effect) {
+            ctx.strokeStyle = '#FF0000';
+            ctx.lineWidth = 2;
+            ctx.globalAlpha = effect.alpha;
+
+            // Draw explosion lines
+            for (let i = 0; i < 8; i++) {
+                const angle = (Math.PI * 2 * i) / 8;
+                const x1 = effect.x;
+                const y1 = effect.y;
+                const x2 = effect.x + Math.cos(angle) * effect.size;
+                const y2 = effect.y + Math.sin(angle) * effect.size;
+
+                ctx.beginPath();
+                ctx.moveTo(x1, y1);
+                ctx.lineTo(x2, y2);
+                ctx.stroke();
+            }
+            ctx.globalAlpha = 1;
+        }
+
+        function updateGame() {
+            // Poll gamepads
+            pollGamepads();
+
+            // Get gamepad input
+            const gp1 = getGamepadInput(0);
+            const gp2 = getGamepadInput(1);
+
+            // Check for Start button to restart (button 9)
+            if (gameOver) {
+                if ((gamepads[0] && gamepads[0].buttons[9] && gamepads[0].buttons[9].pressed) ||
+                    (gamepads[1] && gamepads[1].buttons[9] && gamepads[1].buttons[9].pressed)) {
+                    restartGame();
+                }
+                return;
+            }
+
+            // Skip updates when paused
+            if (paused) {
+                return;
+            }
+
+            // If round is over but not game over, pause
+            if (roundOver) {
+                return;
+            }
+
+            // Handle countdown
+            if (countdownActive) {
+                countdownTimer++;
+
+                // Show 3 at start
+                if (countdownTimer === 1) {
+                    playCountdownBeep();
+                }
+                // Show 2 after 1 second (60 frames)
+                else if (countdownTimer === 60) {
+                    countdownValue = 2;
+                    playCountdownBeep();
+                }
+                // Show 1 after 2 seconds (120 frames)
+                else if (countdownTimer === 120) {
+                    countdownValue = 1;
+                    playCountdownBeep();
+                }
+                // Show GO after 3 seconds (180 frames)
+                else if (countdownTimer === 180) {
+                    countdownValue = 0;
+                    playGoSound();
+                }
+                // Start game shortly after GO (3.5 seconds / 210 frames)
+                else if (countdownTimer >= 210) {
+                    countdownActive = false;
+                    document.getElementById('message').innerHTML = '<div class="splash">SHOOTOUT! First to 0 health loses!</div>';
+                }
+
+                return; // Don't process game logic during countdown
+            }
+
+            // Update hit flicker timers
+            if (player1.hitFlicker > 0) player1.hitFlicker--;
+            if (player2.hitFlicker > 0) player2.hitFlicker--;
+
+            // Player 1 movement (keyboard + gamepad 0) - restricted to left half
+            const oldP1X = player1.x;
+            const oldP1Y = player1.y;
+
+            if (keys['w'] || (gp1 && gp1.y < -0.5)) {
+                player1.y = Math.max(0, player1.y - player1.speed);
+                if (checkCoverCollision(player1.x, player1.y, player1.width, player1.height)) {
+                    player1.y = oldP1Y;
+                }
+            }
+            if (keys['s'] || (gp1 && gp1.y > 0.5)) {
+                player1.y = Math.min(canvas.height - player1.height, player1.y + player1.speed);
+                if (checkCoverCollision(player1.x, player1.y, player1.width, player1.height)) {
+                    player1.y = oldP1Y;
+                }
+            }
+            if (keys['a'] || (gp1 && gp1.x < -0.5)) {
+                player1.x = Math.max(0, player1.x - player1.speed);
+                if (checkCoverCollision(player1.x, player1.y, player1.width, player1.height)) {
+                    player1.x = oldP1X;
+                }
+            }
+            if (keys['d'] || (gp1 && gp1.x > 0.5)) {
+                player1.x = Math.min(canvas.width / 2 - player1.width, player1.x + player1.speed);
+                if (checkCoverCollision(player1.x, player1.y, player1.width, player1.height)) {
+                    player1.x = oldP1X;
+                }
+            }
+
+            // Player 1 shoot (gamepad A button)
+            if (gp1 && gp1.shoot && !lastButtonState[0].a) {
+                shootBullet(player1);
+            }
+            lastButtonState[0].a = gp1 ? gp1.shoot : false;
+
+            // Player 1 molotov (gamepad B button - button 1)
+            const p1BButton = gamepads[0] && gamepads[0].buttons[1] && gamepads[0].buttons[1].pressed;
+            if (p1BButton && !lastButtonState[0].b) {
+                throwMolotov(player1);
+            }
+            lastButtonState[0].b = p1BButton || false;
+
+            // Player 2 movement (keyboard + gamepad 1) - restricted to right half
+            const oldP2X = player2.x;
+            const oldP2Y = player2.y;
+
+            if (keys['arrowup'] || (gp2 && gp2.y < -0.5)) {
+                player2.y = Math.max(0, player2.y - player2.speed);
+                if (checkCoverCollision(player2.x, player2.y, player2.width, player2.height)) {
+                    player2.y = oldP2Y;
+                }
+            }
+            if (keys['arrowdown'] || (gp2 && gp2.y > 0.5)) {
+                player2.y = Math.min(canvas.height - player2.height, player2.y + player2.speed);
+                if (checkCoverCollision(player2.x, player2.y, player2.width, player2.height)) {
+                    player2.y = oldP2Y;
+                }
+            }
+            if (keys['arrowleft'] || (gp2 && gp2.x < -0.5)) {
+                player2.x = Math.max(canvas.width / 2, player2.x - player2.speed);
+                if (checkCoverCollision(player2.x, player2.y, player2.width, player2.height)) {
+                    player2.x = oldP2X;
+                }
+            }
+            if (keys['arrowright'] || (gp2 && gp2.x > 0.5)) {
+                player2.x = Math.min(canvas.width - player2.width, player2.x + player2.speed);
+                if (checkCoverCollision(player2.x, player2.y, player2.width, player2.height)) {
+                    player2.x = oldP2X;
+                }
+            }
+
+            // Player 2 shoot (gamepad A button)
+            if (gp2 && gp2.shoot && !lastButtonState[1].a) {
+                shootBullet(player2);
+            }
+            lastButtonState[1].a = gp2 ? gp2.shoot : false;
+
+            // Player 2 molotov (gamepad B button - button 1)
+            const p2BButton = gamepads[1] && gamepads[1].buttons[1] && gamepads[1].buttons[1].pressed;
+            if (p2BButton && !lastButtonState[1].b) {
+                throwMolotov(player2);
+            }
+            lastButtonState[1].b = p2BButton || false;
+
+            // Update bullets
+            for (let i = bullets.length - 1; i >= 0; i--) {
+                const bullet = bullets[i];
+                bullet.x += bullet.speed * bullet.direction;
+
+                // Remove off-screen bullets
+                if (bullet.x < 0 || bullet.x > canvas.width) {
+                    bullets.splice(i, 1);
+                    continue;
+                }
+
+                // Check collision with cover (only enemy cover can be destroyed)
+                let hitCover = false;
+                for (let cover of coverObjects) {
+                    if (cover.health > 0 &&
+                        bullet.x > cover.x &&
+                        bullet.x < cover.x + cover.width &&
+                        bullet.y > cover.y &&
+                        bullet.y < cover.y + cover.height) {
+
+                        // Only damage cover if it belongs to the enemy
+                        const bulletFromLeft = bullet.owner === player1;
+                        const coverOnLeft = cover.side === 'left';
+
+                        if (bulletFromLeft !== coverOnLeft) {
+                            // Enemy cover - damage it
+                            cover.health -= 10;
+                            createHitEffect(bullet.x, bullet.y);
+                            bullets.splice(i, 1);
+                            hitCover = true;
+                            break;
+                        }
+                        // Bullet passes through own cover - don't destroy bullet or cover
+                    }
+                }
+
+                if (hitCover) continue;
+
+                // Check collision with players
+                const target = bullet.owner === player1 ? player2 : player1;
+                const dist = Math.sqrt(
+                    Math.pow(bullet.x - (target.x + target.width / 2), 2) +
+                    Math.pow(bullet.y - (target.y + target.height / 2), 2)
+                );
+
+                if (dist < bullet.size + 20) {
+                    target.health -= 15; // Each hit does 15 damage
+                    target.hitFlicker = 30; // Flicker for 30 frames (~0.5 seconds)
+                    createHitEffect(bullet.x, bullet.y);
+                    bullets.splice(i, 1);
+                    playHitSound();
+
+                    // Update health bar
+                    updateHealthBar(target, target === player1 ? 'p1' : 'p2');
+
+                    // Check for round over
+                    if (target.health <= 0) {
+                        const roundWinner = target === player1 ? player2 : player1;
+                        handleRoundEnd(roundWinner);
+                    } else {
+                        const healthPercent = Math.round((target.health / target.maxHealth) * 100);
+                        document.getElementById('message').innerHTML =
+                            `<div class="splash">HIT! ${target === player1 ? 'Blue' : 'Red'} at ${healthPercent}% health!</div>`;
+                    }
+                }
+            }
+
+            // Update molotov spawn timer (every 5-10 seconds)
+            molotovSpawnTimer++;
+            const spawnInterval = 300 + Math.random() * 300; // 5-10 seconds at 60fps
+            if (molotovSpawnTimer >= spawnInterval && molotovPickups.length === 0) {
+                spawnMolotovPickups();
+                molotovSpawnTimer = 0;
+            }
+
+            // Update tumbleweed spawn timer (every 8-15 seconds)
+            tumbleweedSpawnTimer++;
+            if (tumbleweedSpawnTimer >= 480 + Math.random() * 420) { // 8-15 seconds
+                spawnTumbleweed();
+                tumbleweedSpawnTimer = 0;
+            }
+
+            // Update TNT spawn timer (every 12-20 seconds)
+            tntSpawnTimer++;
+            if (tntSpawnTimer >= 720 + Math.random() * 480) { // 12-20 seconds
+                if (tntBoxes.length < 2) { // Max 2 TNT boxes at once
+                    spawnTNTBox();
+                }
+                tntSpawnTimer = 0;
+            }
+
+            // Update heart spawn timer (every 10-15 seconds)
+            heartSpawnTimer++;
+            if (heartSpawnTimer >= 600 + Math.random() * 300) { // 10-15 seconds
+                if (hearts.length < 1) { // Max 1 heart at once
+                    spawnHeart();
+                }
+                heartSpawnTimer = 0;
+            }
+
+            // Update hearts and check pickup
+            for (let i = hearts.length - 1; i >= 0; i--) {
+                const heart = hearts[i];
+                heart.bounce = Math.sin(Date.now() / 150) * 5;
+
+                // Check player 1 pickup
+                if (player1.health < player1.maxHealth &&
+                    Math.abs(player1.x + player1.width / 2 - heart.x - heart.width / 2) < 30 &&
+                    Math.abs(player1.y + player1.height / 2 - heart.y - heart.height / 2) < 30) {
+                    player1.health = Math.min(player1.maxHealth, player1.health + heart.healthRestore);
+                    updateHealthBar(player1, 'p1');
+                    hearts.splice(i, 1);
+                    playHeartSound(); // Play healing sound
+                    continue;
+                }
+
+                // Check player 2 pickup
+                if (player2.health < player2.maxHealth &&
+                    Math.abs(player2.x + player2.width / 2 - heart.x - heart.width / 2) < 30 &&
+                    Math.abs(player2.y + player2.height / 2 - heart.y - heart.height / 2) < 30) {
+                    player2.health = Math.min(player2.maxHealth, player2.health + heart.healthRestore);
+                    updateHealthBar(player2, 'p2');
+                    hearts.splice(i, 1);
+                    playHeartSound(); // Play healing sound
+                }
+            }
+
+            // Update TNT boxes
+            for (let i = tntBoxes.length - 1; i >= 0; i--) {
+                const tnt = tntBoxes[i];
+                tnt.timer--;
+                tnt.bounce = Math.sin(Date.now() / 150) * 3;
+
+                // Explode when timer reaches 0
+                if (tnt.timer <= 0) {
+                    const explosionRadius = 100;
+
+                    // Damage both players
+                    const distToP1 = Math.sqrt(
+                        Math.pow(tnt.x + tnt.width / 2 - (player1.x + player1.width / 2), 2) +
+                        Math.pow(tnt.y + tnt.height / 2 - (player1.y + player1.height / 2), 2)
+                    );
+                    if (distToP1 < explosionRadius) {
+                        const damage = 50 - Math.floor((distToP1 / explosionRadius) * 30);
+                        player1.health -= damage;
+                        player1.hitFlicker = 30;
+                        updateHealthBar(player1, 'p1');
+                        if (player1.health <= 0) {
+                            handleRoundEnd(player2);
+                        }
+                    }
+
+                    const distToP2 = Math.sqrt(
+                        Math.pow(tnt.x + tnt.width / 2 - (player2.x + player2.width / 2), 2) +
+                        Math.pow(tnt.y + tnt.height / 2 - (player2.y + player2.height / 2), 2)
+                    );
+                    if (distToP2 < explosionRadius) {
+                        const damage = 50 - Math.floor((distToP2 / explosionRadius) * 30);
+                        player2.health -= damage;
+                        player2.hitFlicker = 30;
+                        updateHealthBar(player2, 'p2');
+                        if (player2.health <= 0) {
+                            handleRoundEnd(player1);
+                        }
+                    }
+
+                    // Damage all cover in radius
+                    for (let cover of coverObjects) {
+                        if (cover.health > 0) {
+                            const distToCover = Math.sqrt(
+                                Math.pow(tnt.x + tnt.width / 2 - (cover.x + cover.width / 2), 2) +
+                                Math.pow(tnt.y + tnt.height / 2 - (cover.y + cover.height / 2), 2)
+                            );
+                            if (distToCover < explosionRadius) {
+                                cover.health -= 40;
+                            }
+                        }
+                    }
+
+                    // Create explosion effects
+                    for (let j = 0; j < 15; j++) {
+                        createHitEffect(
+                            tnt.x + tnt.width / 2 + (Math.random() - 0.5) * 60,
+                            tnt.y + tnt.height / 2 + (Math.random() - 0.5) * 60
+                        );
+                    }
+
+                    playExplosionSound();
+                    tntBoxes.splice(i, 1);
+                }
+            }
+
+            // Update tumbleweeds
+            for (let i = tumbleweeds.length - 1; i >= 0; i--) {
+                const tw = tumbleweeds[i];
+                tw.x += tw.speed * tw.direction;
+                tw.rotation += tw.speed * 0.03; // Much slower rotation
+                tw.bouncePhase += tw.speed * 0.1; // Update bounce phase
+
+                // Remove if off screen
+                if (tw.x < -50 || tw.x > canvas.width + 50) {
+                    tumbleweeds.splice(i, 1);
+                    continue;
+                }
+
+                // Check collision with players
+                const distToP1 = Math.sqrt(
+                    Math.pow(tw.x - (player1.x + player1.width / 2), 2) +
+                    Math.pow(tw.y - (player1.y + player1.height / 2), 2)
+                );
+                if (distToP1 < tw.size) {
+                    player1.health -= 5; // Small damage
+                    player1.hitFlicker = 15;
+                    updateHealthBar(player1, 'p1');
+                    tumbleweeds.splice(i, 1);
+                    playTumbleweedSound();
+                    if (player1.health <= 0) {
+                        handleRoundEnd(player2);
+                    }
+                    continue;
+                }
+
+                const distToP2 = Math.sqrt(
+                    Math.pow(tw.x - (player2.x + player2.width / 2), 2) +
+                    Math.pow(tw.y - (player2.y + player2.height / 2), 2)
+                );
+                if (distToP2 < tw.size) {
+                    player2.health -= 5; // Small damage
+                    player2.hitFlicker = 15;
+                    updateHealthBar(player2, 'p2');
+                    tumbleweeds.splice(i, 1);
+                    playTumbleweedSound();
+                    if (player2.health <= 0) {
+                        handleRoundEnd(player1);
+                    }
+                    continue;
+                }
+            }
+
+            // Check molotov pickup collision
+            for (let i = molotovPickups.length - 1; i >= 0; i--) {
+                const pickup = molotovPickups[i];
+                pickup.bounce = Math.sin(Date.now() / 200) * 5;
+
+                // Player 1 pickup
+                if (!player1.hasMolotov &&
+                    Math.abs(player1.x + player1.width / 2 - pickup.x - pickup.width / 2) < 30 &&
+                    Math.abs(player1.y + player1.height / 2 - pickup.y - pickup.height / 2) < 30) {
+                    player1.hasMolotov = true;
+                    molotovPickups.splice(i, 1);
+                    continue;
+                }
+
+                // Player 2 pickup
+                if (!player2.hasMolotov &&
+                    Math.abs(player2.x + player2.width / 2 - pickup.x - pickup.width / 2) < 30 &&
+                    Math.abs(player2.y + player2.height / 2 - pickup.y - pickup.height / 2) < 30) {
+                    player2.hasMolotov = true;
+                    molotovPickups.splice(i, 1);
+                }
+            }
+
+            // Update molotovs
+            for (let i = molotovs.length - 1; i >= 0; i--) {
+                const molotov = molotovs[i];
+                const oldX = molotov.x;
+                const oldY = molotov.y;
+
+                molotov.x += molotov.vx;
+                molotov.y += molotov.vy;
+                molotov.vy += 0.3; // Gravity
+                molotov.rotation += 0.2;
+
+                // Track distance traveled
+                const distMoved = Math.sqrt(
+                    Math.pow(molotov.x - oldX, 2) + Math.pow(molotov.y - oldY, 2)
+                );
+                molotov.distanceTraveled += distMoved;
+
+                // Check collision with cover during flight
+                let hitCover = false;
+                for (let cover of coverObjects) {
+                    if (cover.health > 0 &&
+                        molotov.x > cover.x &&
+                        molotov.x < cover.x + cover.width &&
+                        molotov.y > cover.y &&
+                        molotov.y < cover.y + cover.height) {
+                        hitCover = true;
+                        break;
+                    }
+                }
+
+                // Check collision with players during flight (only after traveling 50px)
+                let hitPlayer = false;
+                if (molotov.distanceTraveled > 50) {
+                    const distToP1 = Math.sqrt(
+                        Math.pow(molotov.x - (player1.x + player1.width / 2), 2) +
+                        Math.pow(molotov.y - (player1.y + player1.height / 2), 2)
+                    );
+                    const distToP2 = Math.sqrt(
+                        Math.pow(molotov.x - (player2.x + player2.width / 2), 2) +
+                        Math.pow(molotov.y - (player2.y + player2.height / 2), 2)
+                    );
+                    hitPlayer = distToP1 < 25 || distToP2 < 25;
+                }
+
+                // Hit ground, out of bounds, or hit something - explode
+                if (molotov.y >= canvas.height - 50 || molotov.x < 0 || molotov.x > canvas.width ||
+                    hitCover || hitPlayer) {
+                    // Create explosion
+                    const explosionRadius = 80;
+                    const molotovOwner = molotov.owner;
+                    const ownerSide = molotovOwner === player1 ? 'left' : 'right';
+
+                    // Damage players in radius (but not the owner)
+                    const distToP1 = Math.sqrt(
+                        Math.pow(molotov.x - (player1.x + player1.width / 2), 2) +
+                        Math.pow(molotov.y - (player1.y + player1.height / 2), 2)
+                    );
+                    if (distToP1 < explosionRadius && molotovOwner !== player1) {
+                        const damage = 40 - Math.floor((distToP1 / explosionRadius) * 20);
+                        player1.health -= damage;
+                        player1.hitFlicker = 30;
+                        updateHealthBar(player1, 'p1');
+
+                        if (player1.health <= 0) {
+                            handleRoundEnd(player2);
+                        }
+                    }
+
+                    const distToP2 = Math.sqrt(
+                        Math.pow(molotov.x - (player2.x + player2.width / 2), 2) +
+                        Math.pow(molotov.y - (player2.y + player2.height / 2), 2)
+                    );
+                    if (distToP2 < explosionRadius && molotovOwner !== player2) {
+                        const damage = 40 - Math.floor((distToP2 / explosionRadius) * 20);
+                        player2.health -= damage;
+                        player2.hitFlicker = 30;
+                        updateHealthBar(player2, 'p2');
+
+                        if (player2.health <= 0) {
+                            handleRoundEnd(player1);
+                        }
+                    }
+
+                    // Damage cover in radius (but not owner's side)
+                    for (let cover of coverObjects) {
+                        if (cover.health > 0 && cover.side !== ownerSide) {
+                            const distToCover = Math.sqrt(
+                                Math.pow(molotov.x - (cover.x + cover.width / 2), 2) +
+                                Math.pow(molotov.y - (cover.y + cover.height / 2), 2)
+                            );
+                            if (distToCover < explosionRadius) {
+                                cover.health -= 30;
+                            }
+                        }
+                    }
+
+                    // Create big explosion effect
+                    for (let j = 0; j < 10; j++) {
+                        createHitEffect(molotov.x + (Math.random() - 0.5) * 40, molotov.y + (Math.random() - 0.5) * 40);
+                    }
+
+                    playExplosionSound();
+                    molotovs.splice(i, 1);
+                }
+            }
+
+            // Update hit effects
+            for (let i = hitEffects.length - 1; i >= 0; i--) {
+                const effect = hitEffects[i];
+                effect.size += 2;
+                effect.alpha -= 0.05;
+
+                if (effect.alpha <= 0 || effect.size >= effect.maxSize) {
+                    hitEffects.splice(i, 1);
+                }
+            }
+        }
+
+        function handleRoundEnd(winner) {
+            if (roundOver) return;
+
+            roundOver = true;
+            const roundWinner = winner;
+
+            // Update score
+            if (roundWinner === player1) {
+                player1Score++;
+                document.getElementById('p1Score').textContent = player1Score;
+            } else {
+                player2Score++;
+                document.getElementById('p2Score').textContent = player2Score;
+            }
+
+            playVictorySound();
+
+            // Check if someone won the game
+            if (player1Score >= scoreToWin || player2Score >= scoreToWin) {
+                gameOver = true;
+                gameWinner = player1Score >= scoreToWin ? player1 : player2;
+                const winnerName = gameWinner === player1 ? player1Name : player2Name;
+                document.getElementById('message').innerHTML =
+                    `<div class="winner">${winnerName.toUpperCase()} WINS THE GAME!<br>Press START or R to play again!</div>`;
+            } else {
+                // Just won a round, start next round after delay
+                gameWinner = roundWinner;
+                const winnerName = roundWinner === player1 ? player1Name : player2Name;
+                document.getElementById('message').innerHTML =
+                    `<div class="winner">${winnerName.toUpperCase()} wins round! Next round starting...</div>`;
+
+                setTimeout(() => {
+                    if (roundOver) {
+                        gameWinner = null;
+                        startNewRound();
+                    }
+                }, 3000);
+            }
+        }
+
+        function drawMenu() {
+            // Clear canvas
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Background gradient
+            const gradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
+            gradient.addColorStop(0, '#87CEEB');
+            gradient.addColorStop(1, '#F4A460');
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Title
+            ctx.fillStyle = '#8B4513';
+            ctx.strokeStyle = '#FFD700';
+            ctx.lineWidth = 6;
+            ctx.font = 'bold 80px Arial';
+            ctx.textAlign = 'center';
+            ctx.strokeText('PEW PEW COWBOY', canvas.width / 2, 120);
+            ctx.fillText('PEW PEW COWBOY', canvas.width / 2, 120);
+
+            // Game subtitle
+            ctx.font = 'bold 32px Arial';
+            ctx.fillStyle = '#FFD700';
+            ctx.strokeStyle = '#FF4500';
+            ctx.lineWidth = 3;
+            ctx.strokeText('1v1 DUEL (First to 10)', canvas.width / 2, 220);
+            ctx.fillText('1v1 DUEL (First to 10)', canvas.width / 2, 220);
+
+            // Instructions
+            ctx.font = '20px Arial';
+            ctx.fillStyle = '#fff';
+            ctx.strokeStyle = '#000';
+            ctx.lineWidth = 2;
+            ctx.strokeText('Press SPACE / ENTER / A to Start', canvas.width / 2, 300);
+            ctx.fillText('Press SPACE / ENTER / A to Start', canvas.width / 2, 300);
+        }
+
+        function drawNameEntry() {
+            // Clear canvas
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Background
+            const gradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
+            gradient.addColorStop(0, '#87CEEB');
+            gradient.addColorStop(1, '#F4A460');
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Title
+            ctx.font = 'bold 48px Arial';
+            ctx.fillStyle = '#8B4513';
+            ctx.textAlign = 'center';
+
+            if (editingPlayer === 1) {
+                ctx.fillText('Enter Player 1 Name', canvas.width / 2, 150);
+                ctx.fillStyle = '#4169E1';
+            } else {
+                ctx.fillText('Enter Player 2 Name', canvas.width / 2, 150);
+                ctx.fillStyle = '#DC143C';
+            }
+
+            // Name input box
+            ctx.fillStyle = '#fff';
+            ctx.strokeStyle = editingPlayer === 1 ? '#4169E1' : '#DC143C';
+            ctx.lineWidth = 4;
+            ctx.fillRect(250, 200, 300, 60);
+            ctx.strokeRect(250, 200, 300, 60);
+
+            // Name text
+            ctx.fillStyle = '#000';
+            ctx.font = 'bold 36px Arial';
+            ctx.fillText(nameInput + '_', canvas.width / 2, 245);
+
+            // Instructions
+            ctx.font = '20px Arial';
+            ctx.fillStyle = '#333';
+            ctx.fillText('Press ENTER when done', canvas.width / 2, 300);
+
+            ctx.font = '16px Arial';
+            ctx.fillStyle = '#666';
+            ctx.fillText('Xbox Controller: Press START to skip names', canvas.width / 2, 330);
+        }
+
+        function drawGame() {
+            // Clear canvas
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Draw ground
+            ctx.fillStyle = '#CD853F';
+            ctx.fillRect(0, canvas.height - 20, canvas.width, 20);
+
+            // Draw center line
+            drawCenterLine();
+
+            // Draw random cacti
+            if (cactiPositions.length > 0) {
+                cactiPositions.forEach(cactus => {
+                    drawCactus(cactus.x, cactus.y);
+                });
+            }
+
+            // Draw cover objects
+            coverObjects.forEach(drawCover);
+
+            // Draw tumbleweeds
+            tumbleweeds.forEach(tw => {
+                const bounceOffset = Math.abs(Math.sin(tw.bouncePhase)) * tw.bounceHeight;
+                drawTumbleweed(tw.x, tw.y - bounceOffset, tw.rotation);
+            });
+
+            // Draw hit effects first (behind everything)
+            hitEffects.forEach(drawHitEffect);
+
+            // Draw molotov pickups
+            molotovPickups.forEach(pickup => {
+                // Draw glow effect
+                ctx.shadowColor = '#FF8C00';
+                ctx.shadowBlur = 20;
+                drawMolotovPickup(pickup.x, pickup.y, pickup.bounce);
+                ctx.shadowBlur = 0;
+            });
+
+            // Draw TNT boxes
+            tntBoxes.forEach(tnt => {
+                drawTNTBox(tnt.x, tnt.y, tnt.timer, tnt.maxTimer, tnt.bounce);
+            });
+
+            // Draw hearts
+            hearts.forEach(heart => {
+                drawHeart(heart.x, heart.y, heart.bounce);
+            });
+
+            // Draw players
+            if (player1.health > 0) drawCowboy(player1.x, player1.y, player1.color, player1.facingRight, player1.hitFlicker, player1.hasMolotov);
+            if (player2.health > 0) drawCowboy(player2.x, player2.y, player2.color, player2.facingRight, player2.hitFlicker, player2.hasMolotov);
+
+            // Draw bullets
+            bullets.forEach(drawBullet);
+
+            // Draw molotovs
+            molotovs.forEach(molotov => {
+                ctx.save();
+                ctx.translate(molotov.x, molotov.y);
+                ctx.rotate(molotov.rotation);
+                ctx.translate(-12, -14); // Center the pixel art
+                drawMolotovPixelArt(0, 0, 1);
+                ctx.restore();
+            });
+
+            // Draw countdown
+            if (countdownActive) {
+                // Draw semi-transparent overlay
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+                ctx.font = 'bold 120px Arial';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+
+                if (countdownValue > 0) {
+                    // Draw number
+                    ctx.strokeStyle = '#FFD700';
+                    ctx.lineWidth = 6;
+                    ctx.fillStyle = '#FFF';
+                    ctx.strokeText(countdownValue.toString(), canvas.width / 2, canvas.height / 2);
+                    ctx.fillText(countdownValue.toString(), canvas.width / 2, canvas.height / 2);
+                } else if (countdownValue === 0) {
+                    // Draw "GO!"
+                    ctx.strokeStyle = '#00FF00';
+                    ctx.lineWidth = 6;
+                    ctx.fillStyle = '#FFF';
+                    ctx.strokeText('GO!', canvas.width / 2, canvas.height / 2);
+                    ctx.fillText('GO!', canvas.width / 2, canvas.height / 2);
+                }
+            }
+
+            // If game over, draw big winner celebration
+            if (gameOver && gameWinner) {
+                // Draw semi-transparent overlay
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+                // Draw WINNER text in huge letters
+                ctx.fillStyle = gameWinner.color;
+                ctx.strokeStyle = '#FFD700';
+                ctx.lineWidth = 4;
+                ctx.font = 'bold 80px Arial';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+
+                const winnerName = (gameWinner === player1 ? player1Name : player2Name).toUpperCase();
+                ctx.strokeText(`${winnerName} WINS!`, canvas.width / 2, canvas.height / 2);
+                ctx.fillText(`${winnerName} WINS!`, canvas.width / 2, canvas.height / 2);
+
+                // Draw pixel art trophy
+                drawTrophy(canvas.width / 2 - 30, canvas.height / 2 - 120);
+            }
+
+            // Draw pause menu overlay
+            if (paused) {
+                // Semi-transparent overlay
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+                // Pause title
+                ctx.font = 'bold 60px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillStyle = '#FFD700';
+                ctx.strokeStyle = '#000';
+                ctx.lineWidth = 4;
+                ctx.strokeText('PAUSED', canvas.width / 2, canvas.height / 2 - 80);
+                ctx.fillText('PAUSED', canvas.width / 2, canvas.height / 2 - 80);
+
+                // Menu options
+                ctx.font = 'bold 32px Arial';
+
+                // Resume option
+                if (pauseSelection === 0) {
+                    ctx.fillStyle = '#FFD700';
+                    ctx.strokeStyle = '#FF4500';
+                    ctx.lineWidth = 3;
+                    ctx.strokeText('> RESUME <', canvas.width / 2, canvas.height / 2);
+                    ctx.fillText('> RESUME <', canvas.width / 2, canvas.height / 2);
+                } else {
+                    ctx.fillStyle = '#ccc';
+                    ctx.strokeStyle = '#000';
+                    ctx.lineWidth = 2;
+                    ctx.strokeText('RESUME', canvas.width / 2, canvas.height / 2);
+                    ctx.fillText('RESUME', canvas.width / 2, canvas.height / 2);
+                }
+
+                // Quit to Menu option
+                if (pauseSelection === 1) {
+                    ctx.fillStyle = '#FFD700';
+                    ctx.strokeStyle = '#FF4500';
+                    ctx.lineWidth = 3;
+                    ctx.strokeText('> QUIT TO MENU <', canvas.width / 2, canvas.height / 2 + 60);
+                    ctx.fillText('> QUIT TO MENU <', canvas.width / 2, canvas.height / 2 + 60);
+                } else {
+                    ctx.fillStyle = '#ccc';
+                    ctx.strokeStyle = '#000';
+                    ctx.lineWidth = 2;
+                    ctx.strokeText('QUIT TO MENU', canvas.width / 2, canvas.height / 2 + 60);
+                    ctx.fillText('QUIT TO MENU', canvas.width / 2, canvas.height / 2 + 60);
+                }
+
+                // Instructions
+                ctx.font = '18px Arial';
+                ctx.fillStyle = '#fff';
+                ctx.strokeStyle = '#000';
+                ctx.lineWidth = 2;
+                ctx.strokeText('Arrow Keys / D-Pad: Select', canvas.width / 2, canvas.height / 2 + 130);
+                ctx.fillText('Arrow Keys / D-Pad: Select', canvas.width / 2, canvas.height / 2 + 130);
+                ctx.strokeText('SPACE / ENTER / A: Confirm', canvas.width / 2, canvas.height / 2 + 155);
+                ctx.fillText('SPACE / ENTER / A: Confirm', canvas.width / 2, canvas.height / 2 + 155);
+                ctx.strokeText('ESC / START: Resume', canvas.width / 2, canvas.height / 2 + 180);
+                ctx.fillText('ESC / START: Resume', canvas.width / 2, canvas.height / 2 + 180);
+            }
+        }
+
+        function drawTrophy(x, y) {
+            // Trophy cup
+            ctx.fillStyle = '#FFD700';
+            ctx.fillRect(x + 10, y + 20, 40, 30);
+            ctx.fillRect(x + 5, y + 15, 50, 5);
+            ctx.fillRect(x + 15, y + 25, 30, 20);
+
+            // Trophy handles
+            ctx.fillRect(x, y + 25, 10, 15);
+            ctx.fillRect(x + 50, y + 25, 10, 15);
+
+            // Trophy base
+            ctx.fillStyle = '#B8860B';
+            ctx.fillRect(x + 20, y + 50, 20, 5);
+            ctx.fillRect(x + 15, y + 55, 30, 3);
+
+            // Trophy stem
+            ctx.fillRect(x + 25, y + 50, 10, 5);
+
+            // Shine
+            ctx.fillStyle = '#FFFFE0';
+            ctx.fillRect(x + 20, y + 25, 8, 8);
+        }
+
+        function drawTumbleweed(x, y, rotation) {
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.rotate(rotation);
+            ctx.translate(-20, -20);
+
+            // Tumbleweed brown colors
+            const darkBrown = '#6B5344';
+            const brown = '#8B7355';
+            const lightBrown = '#A0826D';
+            const tan = '#C4A57B';
+
+            // Draw scraggly outer branches first (irregular/jagged)
+            ctx.strokeStyle = brown;
+            ctx.lineWidth = 2;
+            for (let i = 0; i < 12; i++) {
+                const angle = (Math.PI * 2 * i) / 12 + (Math.random() - 0.5) * 0.3;
+                const length = 15 + Math.random() * 8;
+                const x1 = 20;
+                const y1 = 20;
+                const x2 = 20 + Math.cos(angle) * length;
+                const y2 = 20 + Math.sin(angle) * length;
+
+                ctx.beginPath();
+                ctx.moveTo(x1, y1);
+                // Add jagged segments
+                const midX = (x1 + x2) / 2 + (Math.random() - 0.5) * 4;
+                const midY = (y1 + y2) / 2 + (Math.random() - 0.5) * 4;
+                ctx.lineTo(midX, midY);
+                ctx.lineTo(x2, y2);
+                ctx.stroke();
+            }
+
+            // Secondary scraggly branches
+            ctx.strokeStyle = lightBrown;
+            ctx.lineWidth = 1.5;
+            for (let i = 0; i < 20; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const startR = 5 + Math.random() * 8;
+                const length = 6 + Math.random() * 8;
+                const x1 = 20 + Math.cos(angle) * startR;
+                const y1 = 20 + Math.sin(angle) * startR;
+                const x2 = x1 + Math.cos(angle + (Math.random() - 0.5) * 0.8) * length;
+                const y2 = y1 + Math.sin(angle + (Math.random() - 0.5) * 0.8) * length;
+
+                ctx.beginPath();
+                ctx.moveTo(x1, y1);
+                ctx.lineTo(x2, y2);
+                ctx.stroke();
+            }
+
+            // Add tiny scraggly twigs
+            ctx.strokeStyle = tan;
+            ctx.lineWidth = 1;
+            for (let i = 0; i < 15; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const r = 8 + Math.random() * 10;
+                const x1 = 20 + Math.cos(angle) * r;
+                const y1 = 20 + Math.sin(angle) * r;
+                const x2 = x1 + (Math.random() - 0.5) * 6;
+                const y2 = y1 + (Math.random() - 0.5) * 6;
+
+                ctx.beginPath();
+                ctx.moveTo(x1, y1);
+                ctx.lineTo(x2, y2);
+                ctx.stroke();
+            }
+
+            // Dark center mass
+            ctx.fillStyle = darkBrown;
+            ctx.beginPath();
+            ctx.arc(20, 20, 8, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.restore();
+        }
+
+        function spawnTumbleweed() {
+            // Randomly spawn from left or right edge
+            const fromLeft = Math.random() < 0.5;
+            const tumbleweed = {
+                x: fromLeft ? -40 : canvas.width + 40,
+                y: 200 + Math.random() * 150,
+                size: 32,
+                speed: 0.8 + Math.random() * 0.7, // Slower: 0.8-1.5
+                rotation: 0,
+                direction: fromLeft ? 1 : -1,
+                bouncePhase: Math.random() * Math.PI * 2, // Random starting bounce phase
+                bounceHeight: 8 + Math.random() * 6 // Bounce height varies
+            };
+            tumbleweeds.push(tumbleweed);
+        }
+
+        function spawnTNTBox() {
+            // Spawn in center area
+            const tnt = {
+                x: 300 + Math.random() * 200,
+                y: 100 + Math.random() * 200,
+                width: 40,
+                height: 40,
+                timer: 360, // 6 seconds at 60fps
+                maxTimer: 360,
+                bounce: 0
+            };
+            tntBoxes.push(tnt);
+        }
+
+        function spawnHeart() {
+            // Helper function to check if position overlaps with cover
+            function isOverCover(x, y, width, height) {
+                for (let cover of coverObjects) {
+                    if (cover.health > 0 &&
+                        x < cover.x + cover.width &&
+                        x + width > cover.x &&
+                        y < cover.y + cover.height &&
+                        y + height > cover.y) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            // Try to spawn in a clear position (avoid cover)
+            let heartX, heartY;
+            let attempts = 0;
+            const maxAttempts = 30;
+
+            do {
+                heartX = 60 + Math.random() * (canvas.width - 120);
+                heartY = 60 + Math.random() * (canvas.height - 120);
+                attempts++;
+            } while (isOverCover(heartX, heartY, 24, 24) && attempts < maxAttempts);
+
+            // Only spawn if we found a clear position
+            if (attempts < maxAttempts) {
+                const heart = {
+                    x: heartX,
+                    y: heartY,
+                    width: 24,
+                    height: 24,
+                    bounce: 0,
+                    healthRestore: 25 // Restores 25 health
+                };
+                hearts.push(heart);
+            }
+        }
+
+        function drawHeart(x, y, bounce) {
+            ctx.save();
+
+            // Draw pixel art heart
+            ctx.fillStyle = '#FF1744';
+
+            // Top left lobe
+            ctx.fillRect(x + 4, y + bounce + 4, 6, 6);
+            // Top right lobe
+            ctx.fillRect(x + 14, y + bounce + 4, 6, 6);
+            // Middle section
+            ctx.fillRect(x + 2, y + bounce + 10, 20, 6);
+            // Bottom section
+            ctx.fillRect(x + 4, y + bounce + 16, 16, 4);
+            ctx.fillRect(x + 6, y + bounce + 20, 12, 2);
+            ctx.fillRect(x + 8, y + bounce + 22, 8, 2);
+            ctx.fillRect(x + 10, y + bounce + 24, 4, 2);
+
+            // Add highlight
+            ctx.fillStyle = '#FF5252';
+            ctx.fillRect(x + 6, y + bounce + 6, 2, 2);
+            ctx.fillRect(x + 16, y + bounce + 6, 2, 2);
+
+            // Add glow
+            ctx.shadowColor = '#FF1744';
+            ctx.shadowBlur = 10;
+            ctx.fillRect(x + 12, y + bounce + 12, 0, 0);
+            ctx.shadowBlur = 0;
+
+            ctx.restore();
+        }
+
+        function drawTNTBox(x, y, timer, maxTimer, bounce) {
+            const alpha = timer / maxTimer;
+            const flash = timer < 60 && Math.floor(timer / 10) % 2 === 0;
+
+            ctx.save();
+            ctx.globalAlpha = flash ? 0.7 : 1;
+
+            // Red TNT box
+            ctx.fillStyle = flash ? '#FF0000' : '#DC143C';
+            ctx.fillRect(x, y + bounce, 40, 40);
+
+            // Black stripes
+            ctx.fillStyle = '#000';
+            ctx.fillRect(x, y + bounce + 8, 40, 4);
+            ctx.fillRect(x, y + bounce + 20, 40, 4);
+            ctx.fillRect(x, y + bounce + 32, 40, 4);
+
+            // TNT text
+            ctx.fillStyle = '#FFD700';
+            ctx.font = 'bold 14px monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText('TNT', x + 20, y + bounce + 25);
+
+            // Fuse (sparking)
+            ctx.fillStyle = '#654321';
+            ctx.fillRect(x + 18, y + bounce - 8, 4, 8);
+
+            // Spark at top of fuse
+            if (Math.floor(timer / 5) % 2 === 0) {
+                ctx.fillStyle = '#FFD700';
+                ctx.fillRect(x + 17, y + bounce - 10, 6, 3);
+                ctx.fillStyle = '#FF4500';
+                ctx.fillRect(x + 18, y + bounce - 12, 4, 2);
+            }
+
+            ctx.restore();
+        }
+
+        function drawCactus(x, y) {
+            ctx.fillStyle = '#228B22';
+            // Main body
+            ctx.fillRect(x + 6, y, 8, 40);
+            // Left arm
+            ctx.fillRect(x, y + 10, 6, 4);
+            ctx.fillRect(x, y + 10, 4, 15);
+            // Right arm
+            ctx.fillRect(x + 14, y + 15, 6, 4);
+            ctx.fillRect(x + 16, y + 15, 4, 12);
+        }
+
+        function drawCloud(x, y) {
+            ctx.fillStyle = 'white';
+            ctx.globalAlpha = 0.8;
+            ctx.beginPath();
+            ctx.arc(x, y, 15, 0, Math.PI * 2);
+            ctx.arc(x + 15, y, 20, 0, Math.PI * 2);
+            ctx.arc(x + 30, y, 15, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.globalAlpha = 1;
+        }
+
+        function drawCenterLine() {
+            // Dashed center line
+            ctx.strokeStyle = '#8B4513';
+            ctx.lineWidth = 3;
+            ctx.setLineDash([10, 10]);
+            ctx.beginPath();
+            ctx.moveTo(canvas.width / 2, 0);
+            ctx.lineTo(canvas.width / 2, canvas.height);
+            ctx.stroke();
+            ctx.setLineDash([]);
+        }
+
+        function drawCover(cover) {
+            if (cover.health <= 0) return;
+
+            const alpha = cover.health / cover.maxHealth;
+            ctx.globalAlpha = Math.max(0.3, alpha);
+
+            if (cover.type === 'hay') {
+                // Draw hay bale
+                ctx.fillStyle = '#DAA520';
+                ctx.fillRect(cover.x, cover.y, cover.width, cover.height);
+
+                // Hay texture lines
+                ctx.strokeStyle = '#B8860B';
+                ctx.lineWidth = 2;
+                for (let i = 0; i < 3; i++) {
+                    ctx.beginPath();
+                    ctx.moveTo(cover.x, cover.y + (i + 1) * (cover.height / 4));
+                    ctx.lineTo(cover.x + cover.width, cover.y + (i + 1) * (cover.height / 4));
+                    ctx.stroke();
+                }
+            } else if (cover.type === 'crate') {
+                // Draw wooden crate
+                ctx.fillStyle = '#8B4513';
+                ctx.fillRect(cover.x, cover.y, cover.width, cover.height);
+
+                // Wood grain lines
+                ctx.strokeStyle = '#654321';
+                ctx.lineWidth = 2;
+                for (let i = 1; i < 4; i++) {
+                    ctx.beginPath();
+                    ctx.moveTo(cover.x, cover.y + (i * cover.height / 4));
+                    ctx.lineTo(cover.x + cover.width, cover.y + (i * cover.height / 4));
+                    ctx.stroke();
+                }
+
+                // Vertical planks
+                for (let i = 1; i < 3; i++) {
+                    ctx.beginPath();
+                    ctx.moveTo(cover.x + (i * cover.width / 3), cover.y);
+                    ctx.lineTo(cover.x + (i * cover.width / 3), cover.y + cover.height);
+                    ctx.stroke();
+                }
+
+                // Nails
+                ctx.fillStyle = '#2F4F4F';
+                const nailSize = 3;
+                [[8, 8], [cover.width - 12, 8], [8, cover.height - 12], [cover.width - 12, cover.height - 12]].forEach(([nx, ny]) => {
+                    ctx.fillRect(cover.x + nx, cover.y + ny, nailSize, nailSize);
+                });
+            } else if (cover.type === 'rock') {
+                // Draw angular rock using polygon
+                ctx.fillStyle = '#808080';
+                ctx.beginPath();
+                const cx = cover.x + cover.width / 2;
+                const cy = cover.y + cover.height / 2;
+
+                // Create angular rock shape (pentagon-ish)
+                ctx.moveTo(cx, cover.y); // Top
+                ctx.lineTo(cover.x + cover.width, cy - cover.height / 4); // Upper right
+                ctx.lineTo(cover.x + cover.width, cy + cover.height / 4); // Lower right
+                ctx.lineTo(cx, cover.y + cover.height); // Bottom
+                ctx.lineTo(cover.x, cy + cover.height / 4); // Lower left
+                ctx.lineTo(cover.x, cy - cover.height / 4); // Upper left
+                ctx.closePath();
+                ctx.fill();
+
+                // Rock shading (smaller angular shape)
+                ctx.fillStyle = '#696969';
+                ctx.beginPath();
+                ctx.moveTo(cx - 5, cover.y + 10);
+                ctx.lineTo(cx + 10, cover.y + 15);
+                ctx.lineTo(cx + 5, cover.y + 25);
+                ctx.lineTo(cx - 10, cover.y + 20);
+                ctx.closePath();
+                ctx.fill();
+
+                // Add some edge highlights
+                ctx.strokeStyle = '#A9A9A9';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(cover.x, cy - cover.height / 4);
+                ctx.lineTo(cx, cover.y);
+                ctx.lineTo(cover.x + cover.width, cy - cover.height / 4);
+                ctx.stroke();
+            }
+
+            ctx.globalAlpha = 1;
+
+            // Draw health bar above cover if damaged
+            if (cover.health < cover.maxHealth) {
+                const barWidth = cover.width;
+                const barHeight = 4;
+                const barX = cover.x;
+                const barY = cover.y - 8;
+
+                ctx.fillStyle = '#333';
+                ctx.fillRect(barX, barY, barWidth, barHeight);
+
+                let barColor = '#808080';
+                if (cover.type === 'hay') barColor = '#DAA520';
+                else if (cover.type === 'crate') barColor = '#8B4513';
+                ctx.fillStyle = barColor;
+                ctx.fillRect(barX, barY, barWidth * (cover.health / cover.maxHealth), barHeight);
+            }
+        }
+
+
+        function handleMenuInput() {
+            // Always poll gamepads
+            pollGamepads();
+            const gp1 = getGamepadInput(0);
+            const gp2 = getGamepadInput(1);
+
+            if (gameState === 'menu') {
+                // Check for any button to start
+                if ((gp1 && (gp1.shoot || (gamepads[0] && gamepads[0].buttons[9] && gamepads[0].buttons[9].pressed))) ||
+                    (gp2 && (gp2.shoot || (gamepads[1] && gamepads[1].buttons[9] && gamepads[1].buttons[9].pressed)))) {
+                    gameState = 'nameEntry';
+                    editingPlayer = 1;
+                    nameInput = '';
+                }
+            } else if (gameState === 'nameEntry') {
+                // Check for START to skip
+                if ((gamepads[0] && gamepads[0].buttons[9] && gamepads[0].buttons[9].pressed) ||
+                    (gamepads[1] && gamepads[1].buttons[9] && gamepads[1].buttons[9].pressed)) {
+                    gameState = 'playing';
+                    startNewRound();
+                    // Reset START button state to prevent immediate pause
+                    lastButtonState[0].start = true;
+                    lastButtonState[1].start = true;
+                }
+            } else if (gameState === 'playing') {
+                // Check for START button to toggle pause (only if not game over or round over)
+                const p1Start = gamepads[0] && gamepads[0].buttons[9] && gamepads[0].buttons[9].pressed;
+                const p2Start = gamepads[1] && gamepads[1].buttons[9] && gamepads[1].buttons[9].pressed;
+
+                if (!gameOver && !roundOver) {
+                    if ((p1Start && !lastButtonState[0].start) || (p2Start && !lastButtonState[1].start)) {
+                        paused = !paused;
+                        pauseSelection = 0;
+                    }
+                }
+
+                lastButtonState[0].start = p1Start || false;
+                lastButtonState[1].start = p2Start || false;
+
+                // Pause menu navigation with gamepad
+                if (paused) {
+                    if ((gp1 && gp1.y < -0.5) || (gp2 && gp2.y < -0.5)) {
+                        pauseSelection = 0;
+                    }
+                    if ((gp1 && gp1.y > 0.5) || (gp2 && gp2.y > 0.5)) {
+                        pauseSelection = 1;
+                    }
+
+                    // Check for A button to select
+                    if ((gp1 && gp1.shoot && !lastButtonState[0].a) || (gp2 && gp2.shoot && !lastButtonState[1].a)) {
+                        if (pauseSelection === 0) {
+                            // Resume
+                            paused = false;
+                        } else {
+                            // Quit to menu
+                            paused = false;
+                            gameState = 'menu';
+                            gameOver = false;
+                            roundOver = false;
+                        }
+                    }
+                }
+            }
+        }
+
+        function gameLoop() {
+            // Handle menu/gamepad input every frame
+            handleMenuInput();
+
+            if (gameState === 'menu') {
+                drawMenu();
+            } else if (gameState === 'nameEntry') {
+                drawNameEntry();
+            } else if (gameState === 'playing') {
+                updateGame();
+                drawGame();
+            }
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Initialize and start game
+        initializeCover();
+        gameLoop();
+    </script>
+</body>
+</html>
